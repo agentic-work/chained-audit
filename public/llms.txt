@@ -1,0 +1,17 @@
+# chained-audit
+
+> A tamper-evident, hash-chained audit log for AI agent tool calls: a TypeScript library and CLI with no runtime dependencies. It reports edits, deletions, reordering, replays and, with an external checkpoint, truncation.
+
+Built by gnomus.ai (AgenticWork LLC). Source: https://github.com/agentic-work/chained-audit (MIT).
+
+## Docs
+
+- [README](https://github.com/agentic-work/chained-audit/blob/main/README.md): what it is and how to run it
+- [AI-REVIEWERS.md](https://github.com/agentic-work/chained-audit/blob/main/AI-REVIEWERS.md): each claim and where to check it
+- [docs/ENGINEERING.md](https://github.com/agentic-work/chained-audit/blob/main/docs/ENGINEERING.md): the bar, the gates and the gaps
+- [docs/AISDLC.md](https://github.com/agentic-work/chained-audit/blob/main/docs/AISDLC.md): the gated AI SDLC every change passes
+
+## Contact
+
+- Site: https://gnomus.ai
+- Contact: contact@gnomus.ai

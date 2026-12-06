@@ -1,0 +1,11 @@
+/* TEAM */
+Built by: gnomus.ai (AgenticWork LLC)
+Site: https://gnomus.ai
+GitHub: https://github.com/agentic-work
+Contact: contact@gnomus.ai
+
+/* SITE */
+Project: chained-audit
+Language: TypeScript
+Licence: MIT
+Source: https://github.com/agentic-work/chained-audit

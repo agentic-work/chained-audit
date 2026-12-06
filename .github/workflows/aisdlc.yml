@@ -1,0 +1,155 @@
+# AI SDLC: the gates every change passes, whether a person or a coding agent wrote it.
+# Stages (docs/AISDLC.md): intake -> policy -> secret scan -> supply chain -> build and test -> release gate.
+# The shared template's workflow, with chained-audit's TypeScript commands in place of its inputs: build and test runs
+# on Linux, macOS and Windows at the pinned Node, plus the Node 22 floor that package.json's engines field promises.
+# The gates read the repository's own scripts/ci/, which are identical in every agentic-work repository.
+name: aisdlc
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels the run it replaces. On main every commit has a group of its own, so no run
+# on main is ever cancelled or dropped from the queue. The prefix keeps the group apart from a caller's own.
+concurrency:
+  group: aisdlc-gates-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 24.19.0
+  # The oldest Node line package.json's engines field accepts, at its latest release.
+  NODE_FLOOR_VERSION: 22.23.5
+
+jobs:
+  intake:
+    name: 1 intake (change record)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      # check-pr.mjs reads the description from the API, so re-running after an edit sees the fixed description.
+      - name: PR states intent, AI assistance, risk and test evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/check-pr.mjs
+
+  policy:
+    name: 2 policy (agent content + hidden text)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - name: Text for AI readers states facts and gives no instructions; no hidden or bidi characters anywhere
+        run: node scripts/ci/check-agent-content.mjs
+
+  secret-scan:
+    name: 3 secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: gitleaks over the full history
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2@sha256:0e99e8821643ea5b235718642b93bb32486af9c8162c8b8731f7cbdc951a7f46 detect --source /repo --redact --verbose --exit-code 1
+
+  supply-chain:
+    name: 4 supply chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - name: Lockfile only resolves from the npm registry, each package with a sha512 integrity hash
+        run: node scripts/ci/check-lockfile.mjs
+      - name: npm dependencies from the lock file, without install scripts
+        run: npm ci --ignore-scripts
+      - name: No known high or critical advisories in shipped npm dependencies
+        run: npm audit --omit=dev --audit-level=high
+      - name: Every installed npm package carries a valid registry signature
+        run: npm audit signatures
+      - name: Dependency review (pull requests)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4
+        with: { fail-on-severity: high }
+      - name: SBOM (SPDX)
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with: { path: ., format: spdx-json, artifact-name: '${{ github.event.repository.name }}-sbom.spdx.json' }
+
+  build-and-test:
+    name: 5 build and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - name: Dependencies from the lock file (the prepare script builds dist/)
+        run: npm ci
+      # Lint, types and the gate scripts do not depend on the OS, so they run once.
+      - name: Lint (ESLint, typescript-eslint strictTypeChecked, zero warnings)
+        if: runner.os == 'Linux'
+        run: npm run lint
+      - name: Type check (tsc strict, exactOptionalPropertyTypes, no unused locals or parameters)
+        if: runner.os == 'Linux'
+        run: npm run typecheck
+      - name: CI gate scripts
+        if: runner.os == 'Linux'
+        run: node --test --test-timeout=30000 "scripts/ci/*.test.mjs"
+      - name: Lines of at most 120 columns where the formatter does not wrap
+        if: runner.os == 'Linux'
+        run: node scripts/ci/check-line-length.mjs
+      - name: Build, then unit, property and CLI tests with the coverage floors in vitest.config.ts
+        run: npm test
+      - name: Examples, each asserting its own output
+        run: npm run examples
+
+  node-floor:
+    name: 5 build and test (Node 22 floor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '${{ env.NODE_FLOOR_VERSION }}' }
+      - run: npm ci
+      - run: npm test
+      - run: npm run examples
+
+  release-gate:
+    name: 6 release gate
+    if: always()
+    needs: [intake, policy, secret-scan, supply-chain, build-and-test, node-floor]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A stage passes only by succeeding: skipped and cancelled count as not passed.
+      - name: Every stage passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' > rows
+          { echo "## AI SDLC"; echo; echo "| stage | result |"; echo "|---|---|"; cat rows; } >> "$GITHUB_STEP_SUMMARY"
+          cat rows
+          failed=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success") | .key')
+          test -z "$failed" || { echo "stages that did not pass: $failed"; exit 1; }

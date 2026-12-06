@@ -1,0 +1,34 @@
+# Mutation testing: does the suite fail when the library is deliberately broken? Too slow for every pull request, so
+# it runs weekly and on demand. stryker.config.json breaks the run below 85%, the bar in docs/ENGINEERING.md.
+name: mutation
+on:
+  schedule:
+    - cron: '43 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 24.19.0
+
+jobs:
+  typescript:
+    name: mutation (typescript, StrykerJS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: '${{ env.NODE_VERSION }}' }
+      - run: npm ci
+      - name: Canonical form, hashing, verifier, writer and stores (stryker.config.json breaks below 85%)
+        run: npm run mutate -- --concurrency 4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: mutation-typescript, path: reports/mutation/, if-no-files-found: warn }
